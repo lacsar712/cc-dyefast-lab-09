@@ -77,18 +77,16 @@ def _body(req: falcon.Request) -> dict[str, Any]:
 def _user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
     u = read_session(req).get("user")
     if not u:
-        _json(resp, {"detail": "未登录"}, 401)
         resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_401, description="未登录")
+        raise falcon.HTTPError(falcon.HTTP_401, title="未登录", description="未登录")
     return u
 
 
 def _write_user(req: falcon.Request, resp: falcon.Response) -> dict[str, Any]:
     u = _user(req, resp)
     if not can_write(u.get("role", "")):
-        _json(resp, {"detail": "观察员只读"}, 403)
         resp.complete = True
-        raise falcon.HTTPStatus(falcon.HTTP_403, description="观察员只读")
+        raise falcon.HTTPError(falcon.HTTP_403, title="观察员只读", description="观察员只读")
     return u
 
 
@@ -146,6 +144,26 @@ class OverviewResource:
     def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
         _user(req, resp)
         _json(resp, dye_gate.lab_overview())
+
+
+class WarehouseResource:
+    """仓管屏：齐套灯 + 按批拒因/判级详情，退染一律不可封。"""
+
+    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
+        _user(req, resp)
+        lot_no = (req.get_param("lot") or "").strip()
+        payload: dict[str, Any] = {"lights": dye_gate.seal_lights()}
+        if lot_no:
+            payload["view"] = dye_gate.warehouse_view(lot_no)
+        _json(resp, payload)
+
+
+class SealedCardsResource:
+    """正式封样簿（已封样且色差档非退染）；退染影子行不并入。"""
+
+    def on_get(self, req: falcon.Request, resp: falcon.Response) -> None:
+        _user(req, resp)
+        _json(resp, {"items": card_svc.formal_sealed(), "source": "shade_card", "excludes": "退染"})
 
 
 class EvalResource:
@@ -245,6 +263,8 @@ def create_app() -> falcon.App:
     app.add_route("/api/logout", LogoutResource())
     app.add_route("/api/lot/{lot_no}/cross", CrossResource())
     app.add_route("/api/dye/overview", OverviewResource())
+    app.add_route("/api/dye/warehouse", WarehouseResource())
+    app.add_route("/api/cards/sealed", SealedCardsResource())
     app.add_route("/api/dye/evaluate", EvalResource())
     app.add_route("/api/dye/self", SelfResource())
     app.add_route("/api/dye/triage", TriageResource())

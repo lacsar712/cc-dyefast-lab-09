@@ -146,6 +146,7 @@ window.DF = {
         } catch (ex) { this.flash(String(ex.message || ex), true); }
       });
       await refresh();
+      if (typeof cfg.onReady === "function") cfg.onReady();
     };
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
     else run();

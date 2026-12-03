@@ -96,6 +96,37 @@ def summarize() -> dict[str, Any]:
     return {"title": "色差判级", "total": len(rows), "by_status": by}
 
 
+def shade_rank(lot_no: str) -> str | None:
+    """取该批最新判级的色差档，供色卡席/仓管屏与判级详情对齐。"""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT rank FROM delta_grade WHERE lot_no=? ORDER BY id DESC LIMIT 1",
+            (lot_no,),
+        ).fetchone()
+    return str(row["rank"]) if row and row["rank"] else None
+
+
+def seal_verdict(lot_no: str) -> dict[str, Any]:
+    """判级侧封样结论：退染即拒，其余按已判/档位判定。"""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM delta_grade WHERE lot_no=? ORDER BY id DESC LIMIT 1",
+            (lot_no,),
+        ).fetchone()
+    if not row:
+        return {"ok": False, "reason": "尚无色差判级", "rank": None, "grade_no": None}
+    d = dict(row)
+    rank = str(d.get("rank") or "待定")
+    grade_no = d.get("grade_no")
+    if str(d.get("status")) != "已判":
+        return {"ok": False, "reason": "色差仍待判", "rank": rank, "grade_no": grade_no}
+    if rank == "退染":
+        return {"ok": False, "reason": "色差档为退染，不得封出厂色卡", "rank": rank, "grade_no": grade_no}
+    if rank not in ("A级", "B级"):
+        return {"ok": False, "reason": f"色差档不可封样：{rank}", "rank": rank, "grade_no": grade_no}
+    return {"ok": True, "reason": "", "rank": rank, "grade_no": grade_no}
+
+
 def page_bundle() -> dict[str, Any]:
     return {
         "service": "grade_svc.py",

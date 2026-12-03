@@ -34,15 +34,10 @@ def test_indigo_seal_ok(tmp_path, monkeypatch):
     assert snap["flags"]["grade_ok"] is True
 
 
-def test_policy_card_status(tmp_path, monkeypatch):
-    monkeypatch.setenv("DYEFAST_DATA", str(tmp_path))
-    ensure_db(); seed_data()
+def test_policy_card_status(valid_lot):
     assert "seal_gates" in policy_bundle()
     validate_status("shade_card", "草稿色卡")
-    item = card_svc.create_item(
-        {"card_no": "SC-TEST-9", "lot_no": "LOT-靛蓝07", "grade_no": "DG-01", "status": "草稿色卡"},
-        "tester",
-    )
-    assert card_svc.update_status(item["id"], "已封样", "tester")["status"] == "已封样"
+    lot = valid_lot("LOT-SEAL-9", "DG-SEAL-9", "SC-SEAL-9")
+    assert card_svc.update_status(lot["id"], "已封样", "tester")["status"] == "已封样"
     health = health_snapshot()
     assert health["counts"]["cloth_lot"] >= 1

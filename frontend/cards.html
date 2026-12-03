@@ -31,6 +31,19 @@
       </form>
     </section>
     <section class="card">
+      <h2>正式封样簿（退染已剔除）</h2>
+      <div id="sealed-table" class="muted">加载中…</div>
+    </section>
+    <section class="card">
+      <h2>仓管齐套灯 / 拒因</h2>
+      <div class="row">
+        <label>坯布批号<input id="warehouse-lot" placeholder="例如 LOT-秋香03" /></label>
+        <button type="button" id="btn-warehouse">查拒因</button>
+      </div>
+      <div id="warehouse-lights" class="muted">加载中…</div>
+      <pre id="warehouse-out" class="mono"></pre>
+    </section>
+    <section class="card">
       <h2>工序汇总</h2>
       <pre id="summary-box" class="mono"></pre>
       <p class="muted">主链：坯布入厂 → 染液配方 → 轧染开车 → 皂洗/摩擦/日晒牢度 → 色差判级 → 出厂色卡</p>

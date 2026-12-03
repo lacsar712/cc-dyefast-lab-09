@@ -33,6 +33,15 @@ def latest_grade(lot_no: str):
 def latest_card(lot_no: str):
     return _one("SELECT * FROM shade_card WHERE lot_no=? ORDER BY id DESC LIMIT 1", (lot_no,))
 
+def sealed_card(lot_no: str):
+    """正式封样读口：已封样且色差档非退染；退染影子行不得并成已封样。"""
+    return _one(
+        "SELECT * FROM shade_card WHERE lot_no=? AND status='已封样' AND grade_no IN ("
+        "SELECT grade_no FROM delta_grade WHERE rank!='退染'"
+        ") ORDER BY id DESC LIMIT 1",
+        (lot_no,),
+    )
+
 def cloth_ready(lot_no: str) -> bool:
     c = latest_cloth(lot_no)
     return bool(c and c.get("status") == "已点收")
@@ -105,6 +114,61 @@ def can_seal_card(lot_no: str) -> dict[str, Any]:
     blockers = explain_blockers(lot_no)
     return {"ok": not blockers, "blockers": blockers, "lot_no": lot_no}
 
+
+def seal_lights(limit: int = 40) -> list[dict[str, Any]]:
+    """仓管齐套灯：逐批给出可否封样与拒因；退染档一律不可封。"""
+    from services import card_svc  # 避免循环导入
+    with connect() as conn:
+        lots = [str(r["lot_no"]) for r in conn.execute(
+            "SELECT lot_no FROM cloth_lot ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()]
+    formal_lots = {r["lot_no"] for r in card_svc.formal_sealed(1000)}
+    lights: list[dict[str, Any]] = []
+    for lot in lots:
+        seal = can_seal_card(lot)
+        rank = (latest_grade(lot) or {}).get("rank")
+        already = lot in formal_lots
+        if already:
+            reason = "已封样，无需再封"
+            sealable = False
+        elif rank == "退染":
+            reason = "色差档为退染，不得封出厂色卡"
+            sealable = False
+        else:
+            reason = "；".join(seal["blockers"])
+            sealable = bool(seal["ok"])
+        lights.append({
+            "lot_no": lot,
+            "sealable": sealable,
+            "sealed": already,
+            "reason": "" if sealable else reason,
+            "rank": rank,
+        })
+    return lights
+
+
+def warehouse_view(lot_no: str) -> dict[str, Any]:
+    """仓管屏：拒因、判级详情与正式封样三处对齐，退染不得显示为可封。"""
+    from services import card_svc
+    seal = can_seal_card(lot_no)
+    grade = latest_grade(lot_no) or {}
+    rank = str(grade.get("rank") or "")
+    sealed = [r for r in card_svc.formal_sealed(1000) if r["lot_no"] == lot_no]
+    blockers = [b for b in seal["blockers"]]
+    if rank == "退染" and "色差档为退染" not in blockers:
+        blockers.append("色差档为退染")
+    if sealed:
+        blockers.append("同批已有已封样")
+    reject_reason = "；".join(blockers)
+    return {
+        "lot_no": lot_no,
+        "seal": {"ok": bool(seal["ok"]) and rank != "退染" and not sealed, "blockers": blockers},
+        "grade": {"rank": rank or None, "status": grade.get("status"), "grade_no": grade.get("grade_no")},
+        "reject_reason": reject_reason,
+        "card_sealed": bool(sealed),
+        "stages": stage_matrix(lot_no),
+    }
+
 def snapshot(lot_no: str) -> dict[str, Any]:
     return {
         "lot_no": lot_no,
@@ -116,6 +180,7 @@ def snapshot(lot_no: str) -> dict[str, Any]:
         "light": latest_light(lot_no),
         "grade": latest_grade(lot_no),
         "card": latest_card(lot_no),
+        "sealed_card": sealed_card(lot_no),
         "flags": {
             "cloth_ok": cloth_ready(lot_no),
             "recipe_ok": recipe_fixed(lot_no),
@@ -165,6 +230,8 @@ def self_check() -> dict[str, Any]:
 
 def stage_matrix(lot_no: str) -> list[dict[str, Any]]:
     """八工序可读矩阵，供色卡页与验收脚本对照。"""
+    rank = (latest_grade(lot_no) or {}).get("rank")
+    sealed = sealed_card(lot_no)
     rows = [
         ("坯布入厂", latest_cloth(lot_no), "已点收"),
         ("染液配方", latest_recipe(lot_no), "定方"),
@@ -178,11 +245,15 @@ def stage_matrix(lot_no: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for name, row, expect in rows:
         st = str((row or {}).get("status") or "缺失")
+        ok = bool(row) and (st == expect or (name == "色差判级" and st == "已判" and (row or {}).get("rank") in ("A级", "B级")))
+        if name == "出厂色卡" and st == expect and rank == "退染":
+            # 退染档即使存在已封样影子行也不得判绿
+            ok = False
         out.append({
             "stage": name,
             "status": st,
             "expect": expect,
-            "ok": bool(row) and (st == expect or (name == "色差判级" and st == "已判" and (row or {}).get("rank") in ("A级", "B级"))),
+            "ok": ok,
             "present": bool(row),
         })
     return out
